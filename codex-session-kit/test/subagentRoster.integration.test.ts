@@ -36,7 +36,26 @@ import * as SubagentSpawn from '@deepseek-ai/dsh-subagent-spawn-in-process'
 import { describe, expect, it } from 'vitest'
 
 export const ROSTER_CONTEXT_NAME = 'codex-session-kit:subagent-roster'
-const RUNTIME_CONTEXT_SOURCE = '@deepseek-ai/dsh-system-prompt'
+/**
+ * DSH 0.2.0 stores the runtime-context snapshot as a `user/message` whose
+ * source is `{ kind: 'runtime-context', form: 'snapshot', sections }` (owned by
+ * dsh-agent-loop); the 0.1.x `source.plugin === '@deepseek-ai/dsh-system-prompt'`
+ * attribution no longer exists.
+ */
+const RUNTIME_CONTEXT_SOURCE_KIND = 'runtime-context'
+
+/** Whether one stored event is a runtime-context snapshot (incl. the cleared sentinel). */
+function isRuntimeContextSnapshot(event: SessionEvent): boolean {
+  return event.type === 'user/message'
+    && (event.data as { source?: { kind?: string } }).source?.kind === RUNTIME_CONTEXT_SOURCE_KIND
+}
+
+/** Whether a snapshot carries this plugin's named roster section. */
+function hasRosterSection(event: SessionEvent): boolean {
+  const sections = (event.data as { source?: { sections?: readonly { name?: string }[] } })
+    .source?.sections ?? []
+  return sections.some(section => section.name === ROSTER_CONTEXT_NAME)
+}
 
 /** Session query whose search faces are intentionally unavailable. */
 class TestSessionQuery extends SessionQueryEngine {
@@ -171,9 +190,7 @@ async function readStoredEvents(
 /** All roster-bearing runtime-context snapshots stored in one session log. */
 function rosterSnapshots(events: readonly SessionEvent[]): string[] {
   return events
-    .filter(event =>
-      (event.data as { source?: { plugin?: string } }).source?.plugin
-        === RUNTIME_CONTEXT_SOURCE)
+    .filter(event => isRuntimeContextSnapshot(event) && hasRosterSection(event))
     .map(event => JSON.stringify(event.data))
     .filter(text => text.includes('<subagents>'))
 }
@@ -259,8 +276,7 @@ describe('request-time subagent roster (real Loader composition)', () => {
       // Cold: both durable children are resolvable from the restarted corpus.
       const coldChildren = await restarted.ctx.subagents.listChildren('parent' as SessionId)
       const coldModes = coldChildren
-        .filter(entry => entry.kind === 'child')
-        .map(entry => (entry as { mode: string }).mode)
+        .map(entry => entry.mode)
         .sort()
       expect(coldModes).toEqual(['continuable', 'one-shot'])
 

@@ -156,8 +156,8 @@ export function apply(ctx: Context, config: unknown = {}) {
       }
 
       for (const agent of agentScope.agents.list()) install(agent)
-      const stopCreated = agentScope.on('agent/created', ({ agent }) => { install(agent) })
-      const stopDisposed = agentScope.on('agent/disposed', ({ agent }) => { remove(agent) })
+      const stopCreated = agentScope.on('agent/created', ({ agent }) => { install(agent); return undefined })
+      const stopDisposed = agentScope.on('agent/disposed', ({ agent }) => { remove(agent); return undefined })
 
       return () => {
         stopCreated()

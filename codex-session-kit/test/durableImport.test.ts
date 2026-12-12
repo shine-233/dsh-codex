@@ -69,8 +69,8 @@ describe('strict durable Codex rollout import', () => {
 
     expect(result).toEqual({
       sessionId: persistedHeader.id,
-      messageIds: [events[2].data.id, events[7].data.id],
-      eventCount: 10,
+      messageIds: [events[3].data.id, events[8].data.id],
+      eventCount: 11,
     })
     expect(result.sessionId).toMatch(/^codex-import-v1-[0-9a-f]{64}$/)
     expect(result.messageIds).toEqual([
@@ -84,12 +84,27 @@ describe('strict durable Codex rollout import', () => {
       isSeeded: false,
     })
     expect(Number.isSafeInteger(persistedHeader.createdAt)).toBe(true)
-    expect(events.map((event: any) => event.seq)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+    expect(events.map((event: any) => event.seq)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
     expect(events.map((event: any) => event.type)).toEqual([
-      'turn/start', 'step/start', 'user/message', 'step/end', 'turn/end',
+      // DSH 0.2.0: the first surface node is the protected (empty) system head.
+      'turn/start', 'step/start', 'system/message', 'user/message', 'step/end', 'turn/end',
       'turn/start', 'step/start', 'user/message', 'step/end', 'turn/end',
     ])
     expect(events[2]).toMatchObject({
+      surfaceOp: 'append',
+      data: {
+        turn: 1,
+        step: 1,
+        message: {
+          id: expect.stringMatching(/^codex-import-system-head-v1-[0-9a-f]{64}$/),
+          role: 'system',
+          content: [],
+          source: { kind: 'system-prompt' },
+        },
+      },
+    })
+    expect(events.filter((event: any) => event.type === 'system/message')).toHaveLength(1)
+    expect(events[3]).toMatchObject({
       surfaceOp: 'append',
       data: {
         role: 'user',
@@ -116,7 +131,7 @@ describe('strict durable Codex rollout import', () => {
     expect(first).toEqual({
       sessionId: 'codex-import-v1-cf601012d0265376261264924aaf16627192887f13df73ec053bc763417381b4',
       messageIds: ['codex-import-message-v1-4a4c8a827ee7d3e27fcbedf5376b98705055d47ddc0615bc536f50c1dc9b3846'],
-      eventCount: 5,
+      eventCount: 6,
     })
     expect(a.create.mock.calls[0][0].createdAt).toBe(b.create.mock.calls[0][0].createdAt)
   })
@@ -133,7 +148,7 @@ describe('strict durable Codex rollout import', () => {
   it('accepts session_header in first position', async () => {
     const target = persistence()
     await expect(importCodexRolloutSession(target.ctx, rollout({ type: 'session_header' }, message('ok'))))
-      .resolves.toMatchObject({ eventCount: 5 })
+      .resolves.toMatchObject({ eventCount: 6 })
   })
 
   it.each([

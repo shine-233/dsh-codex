@@ -34,7 +34,26 @@ import * as SubagentSpawn from '@deepseek-ai/dsh-subagent-spawn-in-process'
 import { describe, expect, it } from 'vitest'
 
 const ROSTER_CONTEXT_NAME = 'codex-session-kit:subagent-roster'
-const RUNTIME_CONTEXT_SOURCE = '@deepseek-ai/dsh-system-prompt'
+/**
+ * DSH 0.2.0 stores the runtime-context snapshot as a `user/message` whose
+ * source is `{ kind: 'runtime-context', form: 'snapshot', sections }` (owned by
+ * dsh-agent-loop); the 0.1.x `source.plugin === '@deepseek-ai/dsh-system-prompt'`
+ * attribution no longer exists.
+ */
+const RUNTIME_CONTEXT_SOURCE_KIND = 'runtime-context'
+
+/** Whether one stored event is a runtime-context snapshot (incl. the cleared sentinel). */
+function isRuntimeContextSnapshot(event: SessionEvent): boolean {
+  return event.type === 'user/message'
+    && (event.data as { source?: { kind?: string } }).source?.kind === RUNTIME_CONTEXT_SOURCE_KIND
+}
+
+/** Whether a snapshot carries this plugin's named roster section. */
+function hasRosterSection(event: SessionEvent): boolean {
+  const sections = (event.data as { source?: { sections?: readonly { name?: string }[] } })
+    .source?.sections ?? []
+  return sections.some(section => section.name === ROSTER_CONTEXT_NAME)
+}
 
 class TestSessionQuery extends SessionQueryEngine {
   override searchSessions(): Promise<never> {
@@ -161,9 +180,7 @@ async function readStoredEvents(
 /** Roster-bearing runtime-context snapshots in one log, in stored order. */
 function rosterSnapshots(events: readonly SessionEvent[]): string[] {
   return events
-    .filter(event =>
-      (event.data as { source?: { plugin?: string } }).source?.plugin
-        === RUNTIME_CONTEXT_SOURCE)
+    .filter(event => isRuntimeContextSnapshot(event) && hasRosterSection(event))
     .map(event => JSON.stringify(event.data))
     .filter(text => text.includes('<subagents>'))
 }
@@ -171,9 +188,7 @@ function rosterSnapshots(events: readonly SessionEvent[]): string[] {
 /** Every runtime-context snapshot, including the cleared sentinel. */
 function contextSnapshots(events: readonly SessionEvent[]): string[] {
   return events
-    .filter(event =>
-      (event.data as { source?: { plugin?: string } }).source?.plugin
-        === RUNTIME_CONTEXT_SOURCE)
+    .filter(isRuntimeContextSnapshot)
     .map(event => JSON.stringify(event.data))
 }
 

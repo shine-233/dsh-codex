@@ -162,7 +162,7 @@ describe('durable Codex import and real AgentLoop resume', () => {
       expect(imported).toEqual({
         sessionId: IMPORTED_SESSION_ID,
         messageIds: [IMPORTED_MESSAGE_ID],
-        eventCount: 5,
+        eventCount: 6,
       })
       expect(observed.calls).toEqual(['create', 'append', 'flush', 'close'])
 
@@ -173,8 +173,9 @@ describe('durable Codex import and real AgentLoop resume', () => {
       ctx2 = await mountPersistentHarness(root, adapter)
 
       const beforeResume = await readStoredEvents(ctx2, imported.sessionId)
-      expect(beforeResume).toHaveLength(5)
-      expect(beforeResume.map((event) => event.seq)).toEqual([0, 1, 2, 3, 4])
+      // 0.2.0 format: protected empty system head + one balanced user turn.
+      expect(beforeResume).toHaveLength(6)
+      expect(beforeResume.map((event) => event.seq)).toEqual([0, 1, 2, 3, 4, 5])
       expect(beforeResume.some((event) => event.type === 'session/end-seed')).toBe(false)
 
       const existingBytes = await readStoredBytes(ctx2, imported.sessionId)
@@ -213,7 +214,7 @@ describe('durable Codex import and real AgentLoop resume', () => {
       expect(events.map((event) => event.seq)).toEqual(
         events.map((_, index) => index),
       )
-      expect(events[5]?.type).toBe('session/end-seed')
+      expect(events[6]?.type).toBe('session/end-seed')
       expect(events.some((event) =>
         event.type === 'turn/end' && event.data.reason.kind === 'interrupted')).toBe(false)
     } finally {

@@ -69,6 +69,11 @@ interface AcceptedMessage {
 const SESSION_DOMAIN = 'codex-session-kit/session/v1\0'
 const MESSAGE_DOMAIN = 'codex-session-kit/message/v1\0'
 const TIME_DOMAIN = 'codex-session-kit/time/v1\0'
+const SYSTEM_HEAD_DOMAIN = 'codex-session-kit/system-head/v1\0'
+
+/** Events emitted per imported message, plus the one-off protected system head. */
+const EVENTS_PER_MESSAGE = 5
+const SYSTEM_HEAD_EVENTS = 1
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -162,7 +167,8 @@ function validateMessage({ line, value }: ParsedRecord): AcceptedMessage {
 function deriveTime(sessionDigest: string, messageCount: number): number {
   const bytes = createHash('sha256').update(TIME_DOMAIN).update(sessionDigest).digest()
   const base = Number(bytes.readBigUInt64BE(0) & ((1n << 52n) - 1n))
-  const maxOffset = Math.max(0, messageCount * 5 - 1)
+  const eventCount = messageCount === 0 ? 0 : messageCount * EVENTS_PER_MESSAGE + SYSTEM_HEAD_EVENTS
+  const maxOffset = Math.max(0, eventCount - 1)
   return Math.min(base, Number.MAX_SAFE_INTEGER - maxOffset)
 }
 
@@ -180,34 +186,58 @@ function prepareImport(sourceText: string): {
   const createdAt = deriveTime(sessionDigest, messages.length)
   const messageIds: MessageId[] = []
   const events: SessionEvent[] = []
+  // Every event's seq equals its index and its time is `createdAt + seq`.
+  const at = () => {
+    const seq = events.length
+    return { seq: SessionSeq(seq), time: createdAt + seq }
+  }
 
   for (const [index, message] of messages.entries()) {
     const turn = index + 1
-    const offset = index * 5
     const messageDigest = digest(
       MESSAGE_DOMAIN,
       `${sessionDigest}\0${index}\0${canonicalize(message.record)}`,
     )
     const messageId = MessageId(`codex-import-message-v1-${messageDigest}`)
     messageIds.push(messageId)
-    events.push(
-      { type: 'turn/start', seq: SessionSeq(offset), time: createdAt + offset, data: { turn } },
-      { type: 'step/start', seq: SessionSeq(offset + 1), time: createdAt + offset + 1, data: { turn, step: 1 } },
-      {
-        type: 'user/message',
-        seq: SessionSeq(offset + 2),
-        time: createdAt + offset + 2,
-        data: freezeMessage({
-          id: messageId,
-          role: 'user',
-          content: message.blocks.map((text) => ({ type: 'text' as const, text })),
-          source: { kind: 'user' as const },
-        }),
+    events.push({ type: 'turn/start', ...at(), data: { turn } })
+    events.push({ type: 'step/start', ...at(), data: { turn, step: 1 } })
+    if (index === 0) {
+      // DSH >= 0.2.0 session format: a `system/message` may only ever occupy
+      // surface node 0 (the protected system head). A native session reserves
+      // it on its first step even when the prompt is empty; an imported log
+      // must do the same, or the resumed loop's first system prompt would land
+      // after the imported user history and the log would fail validation.
+      // Empty content sends no prompt; the resumed loop replaces it in place.
+      events.push({
+        type: 'system/message',
+        ...at(),
+        data: {
+          turn,
+          step: 1,
+          message: freezeMessage({
+            id: MessageId(`codex-import-system-head-v1-${digest(SYSTEM_HEAD_DOMAIN, sessionDigest)}`),
+            role: 'system',
+            content: [],
+            source: { kind: 'system-prompt' as const },
+          }),
+        },
         surfaceOp: 'append',
-      },
-      { type: 'step/end', seq: SessionSeq(offset + 3), time: createdAt + offset + 3, data: { turn, step: 1 } },
-      { type: 'turn/end', seq: SessionSeq(offset + 4), time: createdAt + offset + 4, data: { turn, reason: { kind: 'completed' } } },
-    )
+      })
+    }
+    events.push({
+      type: 'user/message',
+      ...at(),
+      data: freezeMessage({
+        id: messageId,
+        role: 'user',
+        content: message.blocks.map((text) => ({ type: 'text' as const, text })),
+        source: { kind: 'user' as const },
+      }),
+      surfaceOp: 'append',
+    })
+    events.push({ type: 'step/end', ...at(), data: { turn, step: 1 } })
+    events.push({ type: 'turn/end', ...at(), data: { turn, reason: { kind: 'completed' } } })
   }
 
   return {

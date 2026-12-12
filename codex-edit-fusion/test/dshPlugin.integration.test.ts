@@ -8,8 +8,8 @@ import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SESSION_FORMAT_VERSION, Session, SessionId } from '@deepseek-ai/dsh-session'
-import AgentRegistry, { Inbox } from '@deepseek-ai/dsh-agent'
-import type { Agent } from '@deepseek-ai/dsh-agent'
+import AgentRegistry from '@deepseek-ai/dsh-agent'
+import type { Agent, Inbox } from '@deepseek-ai/dsh-agent'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import SandboxedFileSystem from '@deepseek-ai/dsh-fs-sandbox'
 import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
@@ -17,6 +17,19 @@ import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import * as CodexEditFusion from '../src/dsh-plugin.js'
+
+function emptyInbox(): Inbox {
+  return {
+    nextTurn: [],
+    nextStep: [],
+    clear: () => {},
+    append: () => {},
+    prepend: () => {},
+    replace: () => false,
+    remove: () => false,
+    splice: () => [],
+  }
+}
 
 const contexts: Context[] = []
 const roots: string[] = []
@@ -42,13 +55,9 @@ function owner(ctx: Context, cwd: string): Agent {
     id,
     options: {},
     session,
-    // 0.1.3-alpha.2：Inbox 变成带私有字段的 class，对象字面量无法满足其结构，
-    // 因此直接构造真实的 Inbox——它是 session 之上的纯投影，不需要 driver。
-    inbox: new Inbox(session, {
-      inserted: () => {},
-      discarded: () => {},
-      claimed: () => {},
-    }),
+    // 0.2.0-rc.2：Inbox 改为 interface，具体存储归 driver 所有；
+    // 本测试不驱动 turn，空的内存实现即可满足结构。
+    inbox: emptyInbox(),
     status: 'idle',
     ctx: scope.ctx,
     send: () => {},

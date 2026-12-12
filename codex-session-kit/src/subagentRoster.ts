@@ -22,7 +22,15 @@
  *
  * @module codex-session-kit/subagentRoster
  */
-import type { SubagentListEntry } from '@deepseek-ai/dsh-subagent'
+import type { SubagentCatalogEntry, SubagentListEntry } from '@deepseek-ai/dsh-subagent'
+
+/**
+ * One roster input row. dsh 0.2.0 `ctx.subagents.listChildren` returns
+ * `SubagentCatalogEntry` (no `kind`, mode may be `unknown`); the older
+ * `SubagentListEntry` shape with `child`/`diagnostic` kinds is still accepted.
+ */
+export type RosterEntry = SubagentListEntry | SubagentCatalogEntry
+type RosterRow = { readonly id: string; readonly mode: string; readonly label?: string | undefined }
 
 /** Maximum number of child rows in one roster envelope. */
 export const MAX_ROSTER_ROWS = 8
@@ -52,7 +60,7 @@ function escapeAttribute(value: string): string {
  * @param entry - a `child` listing entry.
  * @returns the rendered line.
  */
-function renderRow(entry: Extract<SubagentListEntry, { kind: 'child' }>): string {
+function renderRow(entry: RosterRow): string {
   const parts = [`<agent id="${escapeAttribute(entry.id)}"`]
   parts.push(` mode="${entry.mode}"`)
   if (entry.label !== undefined && entry.label !== '') {
@@ -71,12 +79,12 @@ function renderRow(entry: Extract<SubagentListEntry, { kind: 'child' }>): string
  *   is raised before truncation, so a partial listing is never returned.
  */
 export function formatSubagentRoster(
-  entries: readonly SubagentListEntry[],
+  entries: readonly RosterEntry[],
 ): string {
   // Pre-scan the complete listing: a diagnostic anywhere — including after the
   // eighth child candidate — must reject assembly rather than be truncated away.
   for (const entry of entries) {
-    if (entry.kind === 'diagnostic') {
+    if ('kind' in entry && entry.kind === 'diagnostic') {
       throw new Error(
         `subagent listing contains a diagnostic entry for ${entry.id} (${entry.reason})`,
       )
@@ -84,9 +92,8 @@ export function formatSubagentRoster(
   }
 
   const children = entries.filter(
-    (entry): entry is Extract<SubagentListEntry, { kind: 'child' }> =>
-      entry.kind === 'child',
-  )
+    (entry) => !('kind' in entry) || entry.kind === 'child',
+  ) as RosterRow[]
   if (children.length === 0) return ''
 
   const rows: string[] = []
